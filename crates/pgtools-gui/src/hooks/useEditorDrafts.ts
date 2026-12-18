@@ -25,6 +25,9 @@ export interface EditorDraftsApi {
   setChannelMode: React.Dispatch<React.SetStateAction<string>>;
   opaquePreview: boolean;
   setOpaquePreview: React.Dispatch<React.SetStateAction<boolean>>;
+  /** 2D preview vertical flip: null = automatic (B2 "_rev" textures), true / false = user choice. */
+  flipPreviewOverride: boolean | null;
+  setFlipPreviewOverride: React.Dispatch<React.SetStateAction<boolean | null>>;
   texEncodeFormat: string;
   setTexEncodeFormat: React.Dispatch<React.SetStateAction<string>>;
   texQuality: string;
@@ -103,6 +106,7 @@ export function useEditorDrafts(): EditorDraftsApi {
   const [layerIndex, setLayerIndex] = useState(0);
   const [channelMode, setChannelMode] = useState("RGBA");
   const [opaquePreview, setOpaquePreview] = useState(false);
+  const [flipPreviewOverride, setFlipPreviewOverride] = useState<boolean | null>(null);
   const [texEncodeFormat, setTexEncodeFormat] = useState("Auto");
   const [texQuality, setTexQuality] = useState("Normal");
   const [texGenerateMips, setTexGenerateMips] = useState(true);
@@ -255,6 +259,8 @@ export function useEditorDrafts(): EditorDraftsApi {
     setChannelMode,
     opaquePreview,
     setOpaquePreview,
+    flipPreviewOverride,
+    setFlipPreviewOverride,
     texEncodeFormat,
     setTexEncodeFormat,
     texQuality,

@@ -1,3 +1,4 @@
+import { previewFlipY } from "../utils/textureOrientation";
 import React from "react";
 import {
   ContextMenuState,
@@ -294,6 +295,7 @@ export function DocumentEditors({
               layerIndex={layerIndex}
               channelMode={drafts.channelMode}
               opaquePreview={opaquePreview}
+              flipY={previewFlipY(activeTexture, drafts.flipPreviewOverride)}
               onChangeLayer={(newLayer) => {
                 drafts.setLayerIndex(newLayer);
                 if (!activeTexture.gpu_direct) {

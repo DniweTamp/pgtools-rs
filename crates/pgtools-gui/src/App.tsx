@@ -1,3 +1,4 @@
+import { isB2ReversedTexture, previewFlipY } from "./utils/textureOrientation";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StudioDialogHost, studioAlert, studioConfirm, studioPrompt } from "./components/StudioDialog";
 import { StudioRadio } from "./components/StudioRadio";
@@ -286,6 +287,8 @@ export default function App() {
     setChannelMode,
     opaquePreview,
     setOpaquePreview,
+    flipPreviewOverride,
+    setFlipPreviewOverride,
     texEncodeFormat,
     setTexEncodeFormat,
     texQuality,
@@ -933,6 +936,7 @@ export default function App() {
     if (nodeId !== selectedNodeId) {
       setLayerIndex(0);
       layer = 0;
+      setFlipPreviewOverride(null);
     }
     setSelectedNodeId(nodeId);
     setSelectedNodeIds((prev) => (prev.includes(nodeId) && prev.length > 1 ? prev : [nodeId]));
@@ -2192,6 +2196,26 @@ export default function App() {
                 <span className="pill-checkbox-box">{opaquePreview && <IconCheck />}</span>
                 <span>Opaque Preview</span>
               </div>
+
+              <div className="toolbar-spacer" />
+
+              {(() => {
+                const flipped = previewFlipY(activeTexture, flipPreviewOverride);
+                return (
+                  <div
+                    className={`pill-checkbox ${flipped ? "checked" : ""}`}
+                    onClick={() => setFlipPreviewOverride(!flipped)}
+                    data-tooltip={
+                      isB2ReversedTexture(activeTexture)
+                        ? "Bayonetta 2 stores this '_rev' texture upside down; it is flipped for display by default. Display only: export and import keep it as stored."
+                        : "Flip the 2D preview vertically (display only; export and import keep the texture as stored)"
+                    }
+                  >
+                    <span className="pill-checkbox-box">{flipped && <IconCheck />}</span>
+                    <span>Flip V</span>
+                  </div>
+                );
+              })()}
 
               <div className="toolbar-spacer" />
 

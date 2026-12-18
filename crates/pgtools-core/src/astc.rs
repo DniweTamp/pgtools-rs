@@ -1646,8 +1646,9 @@ pub fn decode_bc7_block(block: &[u8]) -> [[u8; 4]; 16] {
 
     let idx_bits = match mode {
         0 | 1 => 3usize,
-        2 | 3 | 5 | 7 => 2usize,
-        4 => if idx_mode == 0 { 2usize } else { 3usize },
+        // Mode 4 always stores its 2-bit index set first and its 3-bit set second; the index-mode bit only
+        // swaps which set drives colour and which drives alpha (handled below).
+        2 | 3 | 4 | 5 | 7 => 2usize,
         _ => 4usize,
     };
     let weights_lut: &[i32] = match idx_bits {
@@ -1684,7 +1685,8 @@ pub fn decode_bc7_block(block: &[u8]) -> [[u8; 4]; 16] {
         }
     }
     if mode == 4 || mode == 5 {
-        let idx2_bits = if mode == 4 && idx_mode == 1 { 2usize } else { 3usize };
+        // Second index set: 3 bits in mode 4, 2 bits (alpha) in mode 5.
+        let idx2_bits = if mode == 4 { 3usize } else { 2usize };
         let w2_lut: &[i32] = if idx2_bits == 2 { &WEIGHTS_2 } else { &WEIGHTS_3 };
         for (i, dst) in out.iter_mut().enumerate() {
             let nb = if i == 0 { idx2_bits - 1 } else { idx2_bits };

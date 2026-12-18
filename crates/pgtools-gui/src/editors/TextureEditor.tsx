@@ -28,6 +28,8 @@ interface TextureCenterViewProps {
   layerIndex: number;
   channelMode: string;
   opaquePreview: boolean;
+  /** Mirror the 2D preview vertically (display only). */
+  flipY?: boolean;
   onChangeLayer: (newLayer: number) => void;
   zoom: number;
   setZoom: React.Dispatch<React.SetStateAction<number>>;
@@ -49,6 +51,7 @@ export const TextureCenterView: React.FC<TextureCenterViewProps> = ({
   layerIndex,
   channelMode,
   opaquePreview,
+  flipY = false,
   onChangeLayer,
   zoom,
   setZoom,
@@ -202,7 +205,7 @@ export const TextureCenterView: React.FC<TextureCenterViewProps> = ({
                 opaquePreview={opaquePreview}
                 alt={activeTexture.title}
                 style={{
-                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}, ${flipY ? -zoom : zoom})`,
                   transformOrigin: "center center",
                   imageRendering: zoom >= 2.0 ? "pixelated" : "auto",
                   maxWidth: "90%",
@@ -217,7 +220,7 @@ export const TextureCenterView: React.FC<TextureCenterViewProps> = ({
                 alt={activeTexture.title}
                 draggable={false}
                 style={{
-                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}, ${flipY ? -zoom : zoom})`,
                   transformOrigin: "center center",
                   imageRendering: zoom >= 2.0 ? "pixelated" : "auto",
                   maxWidth: "90%",
