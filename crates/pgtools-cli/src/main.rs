@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand};
 use pgtools_core::{
     bxm::BxmFile,
     cloth::{ClhFile, ClpFile, ClwFile},
-    dat::{collect_dat_targets, parse_dat_alignment, DatFile, DEFAULT_CUSTOM_DAT_ALIGNMENT},
+    dat::{collect_dat_targets, extract_dat_id_prefix, parse_dat_alignment, DatFile, DEFAULT_CUSTOM_DAT_ALIGNMENT},
     demo::build_demo_dat,
     eff::EffFile,
     exp::ExpFile,
@@ -97,6 +97,43 @@ enum Commands {
         /// Restore standard per-file-type alignment (.dat=0x2000, .wmb/.wtb/.wtp/.exp/.eff/.sdx=0x1000, .wta/.sop/.bxm=0x40, *=0x10)
         #[arg(long, default_value_t = false)]
         per_type_default: bool,
+        /// Automatically include sibling .dtt archives when a .dat file is specified (accepts true/false, or use --no-pair-dtt)
+        #[arg(
+            long,
+            default_value_t = true,
+            num_args = 0..=1,
+            default_missing_value = "true",
+            action = clap::ArgAction::Set
+        )]
+        pair_dtt: bool,
+        /// Do not automatically include sibling .dtt archives
+        #[arg(long, default_value_t = false)]
+        no_pair_dtt: bool,
+    },
+    /// Sync leading `xy1234` (2-letter + 4-hex) ID prefixes inside .dat / .dtt / .evn entries to the archive's ID
+    DatSyncIds {
+        /// One or more .dat / .dtt / .evn files or folders to sync
+        #[arg(required = true)]
+        targets: Vec<PathBuf>,
+        /// Optional explicit target ID (defaults to each archive's filename stem prefix)
+        #[arg(long)]
+        id: Option<String>,
+        /// Optional custom byte alignment override (decimal like 2048, hex like 0x800, or 'default')
+        #[arg(short, long)]
+        align: Option<String>,
+        /// Recurse into subdirectories when a target is a folder (accepts true/false, or use --no-recursive)
+        #[arg(
+            short,
+            long,
+            default_value_t = true,
+            num_args = 0..=1,
+            default_missing_value = "true",
+            action = clap::ArgAction::Set
+        )]
+        recursive: bool,
+        /// Do not recurse into subdirectories when a target is a folder
+        #[arg(long, default_value_t = false)]
+        no_recursive: bool,
         /// Automatically include sibling .dtt archives when a .dat file is specified (accepts true/false, or use --no-pair-dtt)
         #[arg(
             long,
@@ -852,6 +889,99 @@ fn main() -> Result<()> {
                 );
             } else {
                 println!("Re-aligned {processed} DAT archive(s) (alignment: {align_label}).");
+            }
+        }
+        Commands::DatSyncIds {
+            targets,
+            id,
+            align,
+            recursive,
+            no_recursive,
+            pair_dtt,
+            no_pair_dtt,
+        } => {
+            let effective_recursive = recursive && !no_recursive;
+            let effective_pair_dtt = pair_dtt && !no_pair_dtt;
+            let custom_align = match align.as_deref() {
+                Some(s) if !s.trim().is_empty() => parse_dat_alignment(s)?,
+                _ => None,
+            };
+            let explicit_id = match id.as_deref() {
+                Some(s) => Some(extract_dat_id_prefix(s).ok_or_else(|| {
+                    anyhow::anyhow!("--id {s:?} must start with a 2-letter + 4-hex-digit pattern (e.g. pl7c75)")
+                })?),
+                None => None,
+            };
+            let files = collect_dat_targets(&targets, effective_recursive, effective_pair_dtt, false, None);
+            if files.is_empty() {
+                anyhow::bail!("No matching .dat / .dtt / .evn files found.");
+            }
+            let mut total_renamed = 0usize;
+            let mut modified_archives = 0usize;
+            let mut failed_archives: Vec<String> = Vec::new();
+            for (file, _) in &files {
+                let target_id = match &explicit_id {
+                    Some(v) => v.clone(),
+                    None => {
+                        let fname = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        match extract_dat_id_prefix(fname) {
+                            Some(v) => v,
+                            None => {
+                                println!("Skipped {} (filename does not start with a 2-letter + 4-hex ID)", file.display());
+                                continue;
+                            }
+                        }
+                    }
+                };
+                let raw = match fs::read(file) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let msg = format!("Failed to read {}: {e}", file.display());
+                        eprintln!("Error: {msg}");
+                        failed_archives.push(msg);
+                        continue;
+                    }
+                };
+                let mut dat = match DatFile::from_bytes(&raw) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        let msg = format!("Failed to parse DAT {}: {e}", file.display());
+                        eprintln!("Error: {msg}");
+                        failed_archives.push(msg);
+                        continue;
+                    }
+                };
+                let renamed = match dat.sync_entry_ids(&target_id) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        let msg = format!("Failed to sync {}: {e}", file.display());
+                        eprintln!("Error: {msg}");
+                        failed_archives.push(msg);
+                        continue;
+                    }
+                };
+                if renamed > 0 {
+                    let out = dat.to_bytes_with_alignment(custom_align);
+                    if let Err(e) = fs::write(file, &out) {
+                        let msg = format!("Failed to write {}: {e}", file.display());
+                        eprintln!("Error: {msg}");
+                        failed_archives.push(msg);
+                        continue;
+                    }
+                    total_renamed += renamed;
+                    modified_archives += 1;
+                    println!("{} -> {}: renamed {renamed} entry(s)", file.display(), target_id);
+                } else {
+                    println!("{} -> {}: already synced (0 renamed)", file.display(), target_id);
+                }
+            }
+            println!(
+                "Synced {total_renamed} entry(s) across {modified_archives} of {} archive(s) ({} failed).",
+                files.len(),
+                failed_archives.len()
+            );
+            if !failed_archives.is_empty() {
+                anyhow::bail!("{} archive(s) failed during dat-sync-ids", failed_archives.len());
             }
         }
         Commands::DatLs { target, yaml } => {

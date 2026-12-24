@@ -76,6 +76,52 @@ pub fn validate_custom_dat_alignment(alignment: usize) -> Result<usize> {
     Ok(alignment)
 }
 
+/// Extract a leading `^[a-zA-Z]{2}[0-9a-fA-F]{4}` PlatinumGames asset ID from a filename stem,
+/// normalized to lowercase.
+///
+/// Examples:
+/// - `"pl7c75.dat"` -> `Some("pl7c75")`
+/// - `"C:\\mods\\PL7C75.dtt"` -> `Some("pl7c75")`
+/// - `"ObjectParam.bxm"` -> `None`
+pub fn extract_dat_id_prefix(name: &str) -> Option<String> {
+    let base = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(name);
+    let stem = match base.rsplit_once('.') {
+        Some((s, _)) if !s.is_empty() => s,
+        _ => base,
+    };
+    let bytes = stem.as_bytes();
+    if bytes.len() >= 6
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2..6].iter().all(|b| b.is_ascii_hexdigit())
+    {
+        Some(stem[..6].to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+/// Replace a leading `^[a-zA-Z]{2}[0-9a-fA-F]{4}` prefix on an entry filename with `target_id`
+/// (lowercased). Returns `Some(new_name)` only when the name matches and actually changes.
+pub fn sync_entry_name_to_id(entry_name: &str, target_id: &str) -> Option<String> {
+    let normalized_id = extract_dat_id_prefix(target_id)?;
+    let bytes = entry_name.as_bytes();
+    if bytes.len() >= 6
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2..6].iter().all(|b| b.is_ascii_hexdigit())
+    {
+        let updated = format!("{normalized_id}{}", &entry_name[6..]);
+        if updated != entry_name {
+            return Some(updated);
+        }
+    }
+    None
+}
+
 /// Collect `.dat`, `.dtt`, and `.evn` archive paths from a slice of file or directory targets.
 /// - Deduplicates canonicalized file paths.
 /// - Tracks visited canonical directories to guard against directory symlink/junction cycles.
@@ -538,6 +584,26 @@ impl DatFile {
         }
     }
 
+    /// Rename direct entries whose filename starts with `[a-zA-Z]{2}[0-9a-fA-F]{4}` so their
+    /// leading ID matches `target_id` (lowercased). Allows duplicate resulting names and does not
+    /// recurse into nested containers. Returns the number of entries renamed.
+    pub fn sync_entry_ids(&mut self, target_id: &str) -> Result<usize> {
+        let normalized_id = extract_dat_id_prefix(target_id).ok_or_else(|| {
+            PgError::InvalidData(format!("Target ID {target_id:?} does not start with a 2-letter + 4-hex-digit pattern (e.g. pl7c75)"))
+        })?;
+        let mut renamed = 0usize;
+        for entry in &mut self.entries {
+            if let Some(new_name) = sync_entry_name_to_id(&entry.name, &normalized_id) {
+                entry.name = new_name;
+                renamed += 1;
+            }
+        }
+        if renamed > 0 {
+            self.rebuild_hash_map();
+        }
+        Ok(renamed)
+    }
+
     pub fn layout(&self) -> Vec<String> {
         self.entries.iter().map(|e| e.name.clone()).collect()
     }
@@ -862,5 +928,52 @@ mod tests {
         assert_eq!(parse_dat_alignment("per-type").unwrap(), None);
         assert!(parse_dat_alignment("0").is_err());
         assert!(parse_dat_alignment("invalid").is_err());
+    }
+
+    #[test]
+    fn extract_and_sync_dat_id_prefix() {
+        assert_eq!(extract_dat_id_prefix("pl7c75.dat").as_deref(), Some("pl7c75"));
+        assert_eq!(extract_dat_id_prefix("C:\\foo\\PL7C75.DTT").as_deref(), Some("pl7c75"));
+        assert_eq!(extract_dat_id_prefix("ObjectParam.bxm"), None);
+        assert_eq!(extract_dat_id_prefix("pl7c7.dat"), None);
+        assert_eq!(extract_dat_id_prefix("pl7c7g.dat"), None);
+
+        assert_eq!(
+            sync_entry_name_to_id("pl7c70.wmb", "PL7C75").as_deref(),
+            Some("pl7c75.wmb")
+        );
+        assert_eq!(
+            sync_entry_name_to_id("pl7c70_0_0_clh.bxm", "pl7c75").as_deref(),
+            Some("pl7c75_0_0_clh.bxm")
+        );
+        assert_eq!(sync_entry_name_to_id("pl7c75.wmb", "pl7c75"), None);
+        assert_eq!(sync_entry_name_to_id("ObjectParam.bxm", "pl7c75"), None);
+        assert_eq!(sync_entry_name_to_id("menu_icon.xt1", "pl7c75"), None);
+
+        let mut dat = DatFile::new(Endian::Little);
+        dat.push("pl7c70.wmb", vec![1; 16]).unwrap();
+        dat.push("pl7c70_0_0_clh.bxm", vec![2; 16]).unwrap();
+        dat.push("pl7c75.wmb", vec![3; 16]).unwrap(); // duplicate allowed
+        dat.push("ObjectParam.bxm", vec![4; 16]).unwrap();
+        dat.push("pl7c70.eff", vec![5; 16]).unwrap();
+        dat.push("pl7c70_sub.dat", vec![6; 16]).unwrap();
+        dat.hash_map = Some(DatHashMap::from_file_names(&dat.layout()));
+
+        let count = dat.sync_entry_ids("PL7C75.dat").unwrap();
+        assert_eq!(count, 4);
+        assert_eq!(
+            dat.layout(),
+            vec![
+                "pl7c75.wmb",
+                "pl7c75_0_0_clh.bxm",
+                "pl7c75.wmb",
+                "ObjectParam.bxm",
+                "pl7c75.eff",
+                "pl7c75_sub.dat",
+            ]
+        );
+        let serialized = dat.to_bytes();
+        let reparsed = DatFile::from_bytes(&serialized).unwrap();
+        assert_eq!(reparsed.layout(), dat.layout());
     }
 }

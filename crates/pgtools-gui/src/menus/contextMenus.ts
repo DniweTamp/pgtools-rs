@@ -602,6 +602,15 @@ export function createMenuBuilders(assetDeps: AssetMenuDeps, fileDeps: FileMenuD
             }
           },
         });
+        if (kind === "DAT" || kind === "DTT") {
+          items.push({
+            label: "Sync Entry IDs to DAT ID",
+            action: async () => {
+              setContextMenu(null);
+              await runContainerMutation(nodeId, "sync_dat_ids");
+            },
+          });
+        }
       }
       items.push(
         {

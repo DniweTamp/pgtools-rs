@@ -1576,6 +1576,8 @@ export default function App() {
     payload: unknown = null
   ) {
     setContextMenu(null);
+    const prevUndoLabel = outline?.undo_label ?? null;
+    const prevDirty = outline?.dirty ?? false;
     try {
       setBusyLabel(`Working (${action})...`);
       const updated = await mutateContainerNode(nodeId, action, targetPath, payload);
@@ -1601,7 +1603,15 @@ export default function App() {
       } else {
         await selectAndInspectNode(nodeId);
       }
-      setStatusLeft(updated.undo_label ?? `Completed ${action}`);
+      if (
+        action === "sync_dat_ids" &&
+        updated.undo_label === prevUndoLabel &&
+        updated.dirty === prevDirty
+      ) {
+        setStatusLeft("All entry IDs are already synced");
+      } else {
+        setStatusLeft(updated.undo_label ?? `Completed ${action}`);
+      }
     } catch (err) {
       const msg = String(err);
       if (msg.includes("OODLE_DLL_MISSING")) {

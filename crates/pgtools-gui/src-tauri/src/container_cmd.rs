@@ -8,7 +8,7 @@ use crate::vfs::{
 };
 use pgtools_core::{
     bxm::BxmFile,
-    dat::DatFile,
+    dat::{extract_dat_id_prefix, DatFile},
     eff::{EffDirectory, EffFile, EffSubFile},
     io::{validate_single_entry_name, Endian},
     pkz::{
@@ -1244,6 +1244,98 @@ pub fn mutate_container_node(
             )?;
             sess.invalidate_texture_caches();
             record_mutation(&mut sess, desc, next_snap);
+            build_outline_from_session(&sess)
+        }
+        "sync_dat_ids" => {
+            let is_top_level = node_id.is_empty()
+                || node_id == "root"
+                || node_id == "root:dat"
+                || node_id == "root:dtt";
+
+            let target_file_name = if is_top_level {
+                let p = if node_id == "root:dtt" {
+                    sess.dtt_path.as_deref().or(sess.doc_path.as_deref())
+                } else {
+                    sess.doc_path.as_deref()
+                };
+                p.and_then(|pp| pp.file_name())
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                let (cur_name, _, _, _) = resolve_subblob(&snap, &node_id, oodle_opt)?;
+                cur_name
+            };
+
+            let target_id = extract_dat_id_prefix(&target_file_name).ok_or_else(|| {
+                format!(
+                    "Container name '{target_file_name}' does not start with a 2-letter + 4-hex ID (e.g. pl7c75)"
+                )
+            })?;
+
+            if is_top_level {
+                if let crate::common::DocSnapshot::PairedDatDtt { dat, dtt } = &snap {
+                    let mut dat_file =
+                        DatFile::from_bytes(dat.as_ref()).map_err(|e| e.to_string())?;
+                    let mut dtt_file =
+                        DatFile::from_bytes(dtt.as_ref()).map_err(|e| e.to_string())?;
+                    let dat_renamed = dat_file
+                        .sync_entry_ids(&target_id)
+                        .map_err(|e| e.to_string())?;
+                    let dtt_renamed = dtt_file
+                        .sync_entry_ids(&target_id)
+                        .map_err(|e| e.to_string())?;
+                    let total = dat_renamed + dtt_renamed;
+                    if total == 0 {
+                        return build_outline_from_session(&sess);
+                    }
+                    let next_dat = if dat_renamed > 0 {
+                        std::sync::Arc::new(dat_file.to_bytes_with_alignment(dat_align))
+                    } else {
+                        dat.clone()
+                    };
+                    let next_dtt = if dtt_renamed > 0 {
+                        std::sync::Arc::new(dtt_file.to_bytes_with_alignment(dat_align))
+                    } else {
+                        dtt.clone()
+                    };
+                    let next_snap = crate::common::DocSnapshot::PairedDatDtt {
+                        dat: next_dat,
+                        dtt: next_dtt,
+                    };
+                    sess.invalidate_texture_caches();
+                    record_mutation(
+                        &mut sess,
+                        format!("Sync {total} DAT/DTT entry ID(s) to {target_id}"),
+                        next_snap,
+                    );
+                    return build_outline_from_session(&sess);
+                }
+            }
+
+            let (container_parts, _) = split_container_and_leaf(&node_id);
+            let container_id = container_parts.join("/");
+            let (_, sub_bytes, _, _) = resolve_subblob(&snap, &container_id, oodle_opt)?;
+            let mut dat = DatFile::from_bytes(&sub_bytes).map_err(|e| e.to_string())?;
+            let renamed = dat.sync_entry_ids(&target_id).map_err(|e| e.to_string())?;
+            if renamed == 0 {
+                return build_outline_from_session(&sess);
+            }
+            let new_bytes = dat.to_bytes_with_alignment(dat_align);
+            let next_snap = write_back_subblob_with_align(
+                &snap,
+                &container_parts,
+                new_bytes,
+                None,
+                oodle_opt,
+                dat_align,
+            )?;
+            sess.invalidate_texture_caches();
+            record_mutation(
+                &mut sess,
+                format!("Sync {renamed} entry ID(s) to {target_id}"),
+                next_snap,
+            );
             build_outline_from_session(&sess)
         }
         _ => Err(format!("Unsupported container node action: {action}")),
